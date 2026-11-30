@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "PKULaw",
+    "description": "Connects PKULaw’s 14 official legal-search MCP services to DSH — statutes, articles, judicial cases, procuratorate and enforcement documents, statute history, citation checks — with source links in answers. Enter the access token on the plugin settings page; it is stored as the DSH credential PKULAW_MCP_TOKEN. Without it the plugin stays activated but opens no connection and registers no tools, and the prompt tells the model PKULaw is not connected.",
+    "detail": "docs/DETAIL.md"
+  }
+}

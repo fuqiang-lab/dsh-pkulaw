@@ -1,0 +1,25 @@
+# 依赖
+node_modules/
+
+# 本地开发残留物
+759001
+.agents/
+
+# 凭据与本地配置：任何情况下都不该进版本库
+.env
+.env.*
+*.credentials.yaml
+.credentials.yaml
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+npm-debug.log*
+
+# 打包产物
+*.tgz

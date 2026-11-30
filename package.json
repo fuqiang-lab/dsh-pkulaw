@@ -1,0 +1,53 @@
+{
+  "name": "dsh-pkulaw",
+  "version": "0.1.0",
+  "description": "把北大法宝（PKULaw）MCP 法律检索服务接入 DeepSeek Harness：一个 Token 驱动法规、法条、司法案例、检察文书、行政执法、沿革与引注校验等 14 个官方服务。",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client",
+    "lib",
+    "locale",
+    "docs",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "slots",
+        "locale",
+        "remote",
+        "remote.pkulawTerminal"
+      ]
+    }
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "plugin",
+    "mcp",
+    "pkulaw",
+    "法律检索"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "北大法宝",
+    "description": "接入北大法宝（PKULaw）14 个官方法律检索 MCP 服务：法规、法条、司法案例、检察文书、行政执法、法规沿革与引注校验，回答附法宝原文链接。Access Token 在插件设置页填入，存入 DSH 凭据 PKULAW_MCP_TOKEN；未配置时插件照常激活，但不连网、不注册工具，并提示模型说明未接入、不编造条文。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

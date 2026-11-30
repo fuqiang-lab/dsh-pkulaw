@@ -1,0 +1,25 @@
+# dsh-pkulaw bundle layer.
+#
+# One Host plugin owns every 北大法宝 MCP server. The official integration guide
+# (https://mcp.pkulaw.com/docs?doc=mcp-integration) publishes a "mcp.json" whose
+# `mcpServers` entries are the same gateway endpoints this plugin ships as a
+# built-in catalog; each entry is mounted as a first-class MCP server of DSH's
+# own MCP manager (`ctx.mcpManager.register()`), so status, restart, and probing
+# stay in the standard place.
+#
+# The Access Token never lives in this file. `credentialRef` names a credential
+# reference; server headers carry only the `${credential:PKULAW_MCP_TOKEN}`
+# template, which the MCP client expands at connect time and redacts from its
+# diagnostics. The token therefore stays in the credential store (or the process
+# environment of the same name) instead of readable plugin config.
+#
+# `enabled` turns the whole bundle off without uninstalling it, and
+# `servers.<name>` turns one service off, or overrides its endpoint, without
+# touching the rest.
+- insert:
+    - id: pkulaw
+      name: dsh-pkulaw
+      config:
+        enabled: true
+        credentialRef: PKULAW_MCP_TOKEN
+        servers: {}
