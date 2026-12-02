@@ -27,11 +27,21 @@ window.__ModuleLoader__.load({
     /** 文案命名空间。 */
     const NS = 'dsh-pkulaw'
 
+    /** 本包的模块 id，也是 `<style data-plugin>` 的归属标记。 */
+    const PLUGIN_ID = 'dsh-pkulaw'
+
     /** 槽位键：Plugin Manager 的组合包详情页按 npm 包名派发。 */
     const SLOT_KEY = 'dsh-pkulaw'
 
     /** Host 半侧发布的服务键，也是 Remote 线上命名空间（见 Host `PkulawTerminal`）。 */
     const REMOTE_NAMESPACE = 'pkulawTerminal'
+
+    /**
+     * 把 `mountRemote` 的失败记在模块级：槽位按调用时机读它，表单据此显示
+     * 「无法通信」的**真实原因**，而不是只留一行 console.warn——用户看不到
+     * DevTools 时，静默失败会被误当成「按钮坏了」。
+     */
+    let remoteFailure = null
 
     /**
      * 让 `ctx.remote.pkulawTerminal` 在浏览器里存在。
@@ -48,26 +58,39 @@ window.__ModuleLoader__.load({
      */
     function mountRemote(ctx) {
       const remote = ctx.remote
-      if (remote === undefined || typeof remote.$mount !== 'function') return undefined
+      if (remote === undefined || typeof remote.$mount !== 'function') {
+        remoteFailure = new Error('this build has no Remote gateway ($mount is missing)')
+        return undefined
+      }
       const methods = ['status', 'saveToken', 'clearToken']
+      // 描述符必须能过 `typert` 的 `validateInvocation`：`id` 非空且全局唯一、
+      // `service` 是服务键、`namespace`/`method` 是合法端点段名。注意 `id` 与
+      // `service` 都不能含 `#`（`validateSegment` 明确拒绝）。
+      // `result` 用 `src-json`：这是唯一不需要 `typeSymbol` + `create()` 的合法
+      // 取值（`validateCodec` 见到它就放行）；写成 `strict` 却没有 codec 工厂会
+      // 让整个 `$mount` 抛错，而错误只落在 console 里，表单便静默失效。
       const descriptors = methods.map((method) => ({
+        id: `dsh-pkulaw.${method}`,
+        service: REMOTE_NAMESPACE,
         namespace: REMOTE_NAMESPACE,
         method,
         invocation: { kind: 'direct' },
         parameters: [],
         cancellation: { parameter: 'signal' },
-        result: { mode: 'strict' },
+        result: { mode: 'src-json' },
       }))
       try {
         const mounting = remote.$mount({ package: 'dsh-pkulaw', descriptors })
-        // `$mount` 返回卸载函数；异常只记日志，不影响表单渲染。
+        // `$mount` 返回卸载函数；失败时把原因留给表单，让它在界面上说出来。
         Promise.resolve(mounting).catch((error) => {
+          remoteFailure = error
           console.warn('[dsh-pkulaw] mounting the terminal remote failed:', error)
         })
         return () => {
           Promise.resolve(mounting).then((dispose) => { if (typeof dispose === 'function') dispose() }, () => {})
         }
       } catch (error) {
+        remoteFailure = error
         console.warn('[dsh-pkulaw] mounting the terminal remote failed:', error)
         return undefined
       }
@@ -98,6 +121,7 @@ window.__ModuleLoader__.load({
       summaryMissing: 'not configured',
       state: 'Connected: {connected} of {total} services.',
       errorPrefix: 'Could not reach the plugin: {message}',
+      remoteMissing: 'the plugin could not mount its Remote endpoint, so saving is impossible — reload the plugin and check the browser console',
     }
 
     const zh = {
@@ -124,6 +148,7 @@ window.__ModuleLoader__.load({
       summaryMissing: '未配置',
       state: '已连接 {connected}/{total} 个服务。',
       errorPrefix: '无法与插件通信：{message}',
+      remoteMissing: '插件没能挂上 Remote 端点，保存无法进行——请重新加载插件并查看浏览器控制台',
     }
 
     /** 主题样式。 */
@@ -195,6 +220,32 @@ window.__ModuleLoader__.load({
 `
 
     /**
+     * 把样式表插进文档，并在 factory 执行期间完成。
+     *
+     * 时机是硬要求：`dsh-client-modules` 的 `claimStyles()` 只把「factory 运行
+     * 期间新增、且没有 `data-plugin`」的 `<style>` 认领给本包，`removeOwnedStyles()`
+     * 又只按 `data-plugin === id` 精确删除。所以在 `apply()` 里插、或者用自定义
+     * 属性（如 `data-dsh-pkulaw`）标记，都会让这张表既不被认领也删不掉——热重载
+     * 后旧表永久堆积，旧规则可能压住新规则（主按钮文字被同色覆盖就是这种症状）。
+     *
+     * 重复加载时先清掉自己留下的同类表，保证始终只有一份生效。
+     * @returns 卸载函数；非浏览器环境返回 `undefined`。
+     */
+    function installStyles() {
+      if (typeof document === 'undefined' || document.head === null) return undefined
+      const selector = `style[data-plugin="${PLUGIN_ID}"]`
+      for (const stale of document.querySelectorAll(selector)) stale.remove()
+      const style = document.createElement('style')
+      style.setAttribute('data-plugin', PLUGIN_ID)
+      style.textContent = CSS
+      document.head.appendChild(style)
+      return () => { style.remove() }
+    }
+
+    /** factory 期间就插好样式：这是唯一能被 DSH 认领并正确回收的时机。 */
+    const removeStyles = installStyles()
+
+    /**
      * 极简插值：把 `{name}` 换成参数值。
      * @param template - 含占位符的文案。
      * @param values - 占位符取值。
@@ -241,6 +292,13 @@ window.__ModuleLoader__.load({
     function TokenForm(props) {
       const t = typeof props.t === 'function' ? props.t : (key, values) => fill(key, values ?? {})
       const remote = props.remote
+      // `$mount` 失败时 `remote` 才是 `undefined`；把它和「还没就绪」区分开，
+      // 否则点击会被静默吞掉，用户看不到任何解释。
+      const mountError = typeof props.remoteFailure === 'string'
+        ? props.remoteFailure
+        : (props.remoteFailure !== null && props.remoteFailure !== undefined
+          ? reasonOf(props.remoteFailure)
+          : null)
       const [data, setData] = React.useState(null)
       const [failure, setFailure] = React.useState(null)
       const [token, setToken] = React.useState('')
@@ -274,7 +332,15 @@ window.__ModuleLoader__.load({
       /** 保存 Token：Host 写凭据并立刻探活，页面只负责把结论摆出来。 */
       const save = async (event) => {
         event.preventDefault()
-        if (phase !== 'idle' || remote === undefined) return
+        if (phase !== 'idle') return
+        // 不再静默 return：Remote 没挂上时把原因说出来，否则这次点击什么都不发生。
+        if (remote === undefined) {
+          setNotice({
+            tone: 'error',
+            text: fill(t('errorPrefix'), { message: mountError ?? t('remoteMissing') }),
+          })
+          return
+        }
         if (token.trim() === '') { setNotice({ tone: 'error', text: t('empty') }); return }
         setPhase('saving')
         setNotice(null)
@@ -298,7 +364,14 @@ window.__ModuleLoader__.load({
       /** 删除已保存的 Token；同名环境变量可能重新生效，所以重新读一次状态。 */
       const clear = async (event) => {
         event.preventDefault()
-        if (phase !== 'idle' || remote === undefined) return
+        if (phase !== 'idle') return
+        if (remote === undefined) {
+          setNotice({
+            tone: 'error',
+            text: fill(t('errorPrefix'), { message: mountError ?? t('remoteMissing') }),
+          })
+          return
+        }
         setPhase('clearing')
         setNotice(null)
         try {
@@ -329,16 +402,24 @@ window.__ModuleLoader__.load({
         )
       }
 
-      const tone = failure !== null
+      // Remote 没挂上时，状态行必须直说——这是「点了没反应」的根因所在，
+      // 比任何「未配置」都好用。
+      const unreachable = remote === undefined ? (mountError ?? t('remoteMissing')) : null
+
+      const tone = unreachable !== null
         ? 'error'
-        : (notice !== null ? notice.tone : (snapshot === null ? null : (stored ? 'ok' : 'warn')))
-      const line = failure !== null
-        ? fill(t('errorPrefix'), { message: failure })
-        : notice !== null
-          ? notice.text
-          : snapshot === null
-            ? null
-            : stored
+        : failure !== null
+          ? 'error'
+          : (notice !== null ? notice.tone : (snapshot === null ? null : (stored ? 'ok' : 'warn')))
+      const line = unreachable !== null
+        ? fill(t('errorPrefix'), { message: unreachable })
+        : failure !== null
+          ? fill(t('errorPrefix'), { message: failure })
+          : notice !== null
+            ? notice.text
+            : snapshot === null
+              ? null
+              : stored
               ? (typeof snapshot.token.masked === 'string' && snapshot.token.masked !== ''
                 ? fill(t('configuredMasked'), { masked: snapshot.token.masked })
                 : t('configured'))
@@ -427,15 +508,10 @@ window.__ModuleLoader__.load({
        */
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-pkulaw: dictionaries')
-        // 样式挂在插件自己的 fiber 上，插件卸载时一起撤掉。
-        ctx.effect(() => {
-          if (typeof document === 'undefined') return undefined
-          const style = document.createElement('style')
-          style.setAttribute('data-dsh-pkulaw', 'styles')
-          style.textContent = CSS
-          document.head.appendChild(style)
-          return () => { style.remove() }
-        }, 'dsh-pkulaw: styles')
+        // 样式已经在 factory 里插好（见 installStyles）；这里不再重复插，只负责
+        // 在插件卸载时撤掉，避免热重载后旧表堆积、新旧规则顺序失控。
+        ctx.effect(() => (typeof document === 'undefined' ? undefined : removeStyles),
+          'dsh-pkulaw: styles')
         ctx.effect(() => mountRemote(ctx), 'dsh-pkulaw: terminal remote')
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
@@ -443,7 +519,10 @@ window.__ModuleLoader__.load({
           locale: NS,
           // 命名空间可能比槽位晚就绪（mount 是异步的），所以这里按调用时机取值，
           // 取不到就交 `undefined`，表单会显示「无法通信」而不是崩溃。
-          inject: () => ({ remote: ctx.remote[REMOTE_NAMESPACE] }),
+          inject: () => ({
+            remote: ctx.remote[REMOTE_NAMESPACE],
+            remoteFailure,
+          }),
         }, TokenForm))
       },
     }
