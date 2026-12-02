@@ -30,6 +30,49 @@ window.__ModuleLoader__.load({
     /** 槽位键：Plugin Manager 的组合包详情页按 npm 包名派发。 */
     const SLOT_KEY = 'dsh-pkulaw'
 
+    /** Host 半侧发布的服务键，也是 Remote 线上命名空间（见 Host `PkulawTerminal`）。 */
+    const REMOTE_NAMESPACE = 'pkulawTerminal'
+
+    /**
+     * 让 `ctx.remote.pkulawTerminal` 在浏览器里存在。
+     *
+     * 浏览器侧 `remote.<ns>` 只由「mount 过的 Remote 贡献」创建，`dsh-api-remotes`
+     * 只会 mount 它在构建期选中的那些包，不会知道本插件；所以本插件得自己把
+     * 同一份贡献交给网关。贡献只需要 `descriptors` 里的 namespace/method：
+     * 调用时网关按这个域名派发回 Host，Host 再用自己的 `typertRemote` 绑定找到服务。
+     *
+     * 找不到网关时返回 `undefined`，表单照常渲染并说明「无法通信」，而不是让整个
+     * 客户端插件卡在待定服务上——那会让 Token 表单一格都不出现。
+     * @param ctx - 客户端插件上下文。
+     * @returns 卸载函数；未能挂载时为 `undefined`。
+     */
+    function mountRemote(ctx) {
+      const remote = ctx.remote
+      if (remote === undefined || typeof remote.$mount !== 'function') return undefined
+      const methods = ['status', 'saveToken', 'clearToken']
+      const descriptors = methods.map((method) => ({
+        namespace: REMOTE_NAMESPACE,
+        method,
+        invocation: { kind: 'direct' },
+        parameters: [],
+        cancellation: { parameter: 'signal' },
+        result: { mode: 'strict' },
+      }))
+      try {
+        const mounting = remote.$mount({ package: 'dsh-pkulaw', descriptors })
+        // `$mount` 返回卸载函数；异常只记日志，不影响表单渲染。
+        Promise.resolve(mounting).catch((error) => {
+          console.warn('[dsh-pkulaw] mounting the terminal remote failed:', error)
+        })
+        return () => {
+          Promise.resolve(mounting).then((dispose) => { if (typeof dispose === 'function') dispose() }, () => {})
+        }
+      } catch (error) {
+        console.warn('[dsh-pkulaw] mounting the terminal remote failed:', error)
+        return undefined
+      }
+    }
+
     /** 文案表。 */
     const en = {
       title: 'Access token',
@@ -86,31 +129,58 @@ window.__ModuleLoader__.load({
     /** 主题样式。 */
     const CSS = `
 .pkulaw-token { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; }
+.pkulaw-token__heading { margin: 18px 0 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.pkulaw-token__card {
+  display: flex; flex-direction: column; gap: 10px; box-sizing: border-box;
+  padding: 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+}
 .pkulaw-token__intro { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 .pkulaw-token__form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
 .pkulaw-token__field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.pkulaw-token__field label { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+.pkulaw-token__field label { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+/* 输入框是这一页唯一的动作入口，边框用 l2 而不是 l1，聚焦时换成品牌色描边。 */
 .pkulaw-token__field input {
-  box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; margin: 0;
-  border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
-  font: inherit; font-size: 13px;
+  box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; margin: 0;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px;
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-.pkulaw-token__field input::placeholder { color: var(--dsw-alias-label-secondary); }
-.pkulaw-token__field input:focus-visible { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px; }
+.pkulaw-token__field input::placeholder { color: var(--dsw-alias-label-secondary); font-family: inherit; }
+.pkulaw-token__field input:hover:not(:disabled) { border-color: var(--dsw-alias-border-l3); }
+.pkulaw-token__field input:focus-visible {
+  outline: none; border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary);
+}
 .pkulaw-token__field input:disabled { opacity: 0.6; }
 .pkulaw-token__row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* 按钮自己声明 align-self，别让 flex 列把它们拉成整行高。 */
 .pkulaw-token__button {
-  height: 32px; padding: 0 12px; margin: 0; cursor: pointer; white-space: nowrap;
+  align-self: flex-start; flex: 0 0 auto;
+  box-sizing: border-box; height: 30px; min-width: 84px; padding: 0 14px; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; white-space: nowrap;
   border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);
-  font: inherit; font-size: 13px;
+  background: var(--dsw-alias-bg-layer-1);
+  /* 注意：不要把基础规则和主按钮共用 label-primary——浅色主题下
+     label-primary 与 button-primary-fill 同为 rgb(15,17,21)。 */
+  color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 13px; line-height: 1;
 }
-.pkulaw-token__button[data-variant='primary'] {
-  border-color: transparent; background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base);
+/* 主按钮：填充与文字必须成对不同色，文字用 label-on-color（白/近白）。 */
+.pkulaw-token .pkulaw-token__button[data-variant='primary'] {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-on-color);
+  font-weight: 500;
 }
-.pkulaw-token__button:disabled { opacity: 0.55; cursor: default; }
-.pkulaw-token__button:focus-visible { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.pkulaw-token .pkulaw-token__button[data-variant='primary']:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-hover);
+}
+.pkulaw-token .pkulaw-token__button:disabled { opacity: 0.55; cursor: default; }
+.pkulaw-token .pkulaw-token__button:focus-visible {
+  outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: 2px;
+}
 .pkulaw-token__link { font-size: 13px; color: var(--dsw-alias-brand-primary); text-decoration: none; }
 .pkulaw-token__link:hover { text-decoration: underline; }
 .pkulaw-token__line { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
@@ -278,70 +348,75 @@ window.__ModuleLoader__.load({
         : snapshot.check
 
       return h('div', { className: 'pkulaw-token' },
-        h('p', { className: 'pkulaw-token__intro' }, t('intro')),
-        !writable && snapshot !== null
-          ? h('p', { className: 'pkulaw-token__line', 'data-tone': 'warn' }, fill(t('readOnly'), { ref }))
-          : null,
-        h('form', { className: 'pkulaw-token__form', onSubmit: save, noValidate: true },
-          h('div', { className: 'pkulaw-token__field' },
-            h('label', { htmlFor: 'pkulaw-token-input' }, t('fieldLabel')),
-            h('input', {
-              id: 'pkulaw-token-input',
-              name: 'pkulaw-access-token',
-              type: 'password',
-              autoComplete: 'off',
-              autoCorrect: 'off',
-              autoCapitalize: 'off',
-              spellCheck: false,
-              value: token,
-              placeholder: t('placeholder'),
-              disabled: phase !== 'idle' || !writable,
-              onChange: (event) => { setToken(String(event.target.value)) },
-            }),
+        // 详情页的配置区不带标题，标题必须由表单自己给出。
+        h('h4', { className: 'pkulaw-token__heading' }, t('title')),
+        h('div', { className: 'pkulaw-token__card' },
+          h('p', { className: 'pkulaw-token__intro' }, t('intro')),
+          !writable && snapshot !== null
+            ? h('p', { className: 'pkulaw-token__line', 'data-tone': 'warn' }, fill(t('readOnly'), { ref }))
+            : null,
+          h('form', { className: 'pkulaw-token__form', onSubmit: save, noValidate: true },
+            h('div', { className: 'pkulaw-token__field' },
+              h('label', { htmlFor: 'pkulaw-token-input' }, t('fieldLabel')),
+              h('input', {
+                id: 'pkulaw-token-input',
+                name: 'pkulaw-access-token',
+                type: 'password',
+                autoComplete: 'off',
+                autoCorrect: 'off',
+                autoCapitalize: 'off',
+                spellCheck: false,
+                value: token,
+                placeholder: t('placeholder'),
+                disabled: phase !== 'idle' || !writable,
+                onChange: (event) => { setToken(String(event.target.value)) },
+              }),
+            ),
+            h('div', { className: 'pkulaw-token__row' },
+              button({
+                variant: 'primary',
+                type: 'submit',
+                disabled: phase !== 'idle' || !writable,
+              }, phase === 'saving' ? t('saving') : t('save')),
+              stored
+                ? button({ type: 'button', disabled: phase !== 'idle' || !writable, onClick: clear },
+                  phase === 'clearing' ? t('clearing') : t('clear'))
+                : null,
+              snapshot !== null && typeof snapshot.consoleUrl === 'string'
+                ? h('a', {
+                  className: 'pkulaw-token__link',
+                  href: snapshot.consoleUrl,
+                  target: '_blank',
+                  rel: 'noreferrer noopener',
+                }, t('getToken'))
+                : null,
+            ),
           ),
-          h('div', { className: 'pkulaw-token__row' },
-            button({
-              variant: 'primary',
-              type: 'submit',
-              disabled: phase !== 'idle' || !writable,
-            }, phase === 'saving' ? t('saving') : t('save')),
-            stored
-              ? button({ type: 'button', disabled: phase !== 'idle' || !writable, onClick: clear },
-                phase === 'clearing' ? t('clearing') : t('clear'))
-              : null,
-            snapshot !== null && typeof snapshot.consoleUrl === 'string'
-              ? h('a', {
-                className: 'pkulaw-token__link',
-                href: snapshot.consoleUrl,
-                target: '_blank',
-                rel: 'noreferrer noopener',
-              }, t('getToken'))
-              : null,
-          ),
+          line === null ? null : h('p', { className: 'pkulaw-token__line', ...(tone === null ? {} : { 'data-tone': tone }) }, line),
+          probe === null
+            ? null
+            : h('p', {
+              className: 'pkulaw-token__line',
+              'data-tone': probe.ok === true ? 'ok' : 'error',
+            }, probe.ok === true
+              ? fill(t('checkOk'), { server: probe.server, tools: probe.toolCount, ms: Math.round(probe.durationMs) })
+              : fill(t('checkFailed'), { stage: probe.stage ?? 'probe', message: probe.message ?? '' })),
+          snapshot === null
+            ? null
+            : h('p', { className: 'pkulaw-token__line' }, fill(t('state'), {
+              connected: snapshot.servers.connected,
+              total: snapshot.servers.total,
+            })),
         ),
-        line === null ? null : h('p', { className: 'pkulaw-token__line', ...(tone === null ? {} : { 'data-tone': tone }) }, line),
-        probe === null
-          ? null
-          : h('p', {
-            className: 'pkulaw-token__line',
-            'data-tone': probe.ok === true ? 'ok' : 'error',
-          }, probe.ok === true
-            ? fill(t('checkOk'), { server: probe.server, tools: probe.toolCount, ms: Math.round(probe.durationMs) })
-            : fill(t('checkFailed'), { stage: probe.stage ?? 'probe', message: probe.message ?? '' })),
-        snapshot === null
-          ? null
-          : h('p', { className: 'pkulaw-token__line' }, fill(t('state'), {
-            connected: snapshot.servers.connected,
-            total: snapshot.servers.total,
-          })),
       )
     }
 
     return {
       name: 'dsh-pkulaw-client',
-      // `remote.pkulawTerminal` 是 Host 半侧 PkulawTerminal 服务发布的命名空间；
-      // 声明在 inject 里，槽位才会在命名空间就绪时渲染。
-      inject: ['slots', 'locale', 'remote', 'remote.pkulawTerminal'],
+      // 只声明确实由 DSH 客户端内核提供的服务键。`remote.<namespace>` 不能写在这里：
+      // 那是「mount 之后才存在」的命名空间服务，写进 inject 会让 cordis 一直等它，
+      // 整个客户端插件停在待定状态，Token 表单一格都不会渲染。
+      inject: ['slots', 'locale', 'remote'],
 
       /**
        * 注册 Token 表单。
@@ -352,11 +427,23 @@ window.__ModuleLoader__.load({
        */
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-pkulaw: dictionaries')
+        // 样式挂在插件自己的 fiber 上，插件卸载时一起撤掉。
+        ctx.effect(() => {
+          if (typeof document === 'undefined') return undefined
+          const style = document.createElement('style')
+          style.setAttribute('data-dsh-pkulaw', 'styles')
+          style.textContent = CSS
+          document.head.appendChild(style)
+          return () => { style.remove() }
+        }, 'dsh-pkulaw: styles')
+        ctx.effect(() => mountRemote(ctx), 'dsh-pkulaw: terminal remote')
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
           key: SLOT_KEY,
           locale: NS,
-          inject: () => ({ remote: ctx.remote.pkulawTerminal }),
+          // 命名空间可能比槽位晚就绪（mount 是异步的），所以这里按调用时机取值，
+          // 取不到就交 `undefined`，表单会显示「无法通信」而不是崩溃。
+          inject: () => ({ remote: ctx.remote[REMOTE_NAMESPACE] }),
         }, TokenForm))
       },
     }

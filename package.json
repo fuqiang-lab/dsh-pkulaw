@@ -31,10 +31,9 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "slots",
-        "locale",
-        "remote",
-        "remote.pkulawTerminal"
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }
   },
