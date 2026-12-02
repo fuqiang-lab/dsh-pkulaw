@@ -220,30 +220,33 @@ window.__ModuleLoader__.load({
 `
 
     /**
-     * 把样式表插进文档，并在 factory 执行期间完成。
+     * 把样式表插进文档。
      *
-     * 时机是硬要求：`dsh-client-modules` 的 `claimStyles()` 只把「factory 运行
-     * 期间新增、且没有 `data-plugin`」的 `<style>` 认领给本包，`removeOwnedStyles()`
-     * 又只按 `data-plugin === id` 精确删除。所以在 `apply()` 里插、或者用自定义
-     * 属性（如 `data-dsh-pkulaw`）标记，都会让这张表既不被认领也删不掉——热重载
-     * 后旧表永久堆积，旧规则可能压住新规则（主按钮文字被同色覆盖就是这种症状）。
+     * 时机：**只能在 `apply()` 的 `ctx.effect` 里调用**，不要在 factory 里调用。
+     * factory 执行时 DOM 未必就绪（`document` 可能存在而 `document.head` 还是
+     * `undefined`），在那里抛错会让整个模块 import 失败、客户端插件停在
+     * inactive，Token 表单整块不渲染。`apply` 有 fiber 生命周期保护，出错也能
+     * 被 cordis 正常捕获与回收。
      *
-     * 重复加载时先清掉自己留下的同类表，保证始终只有一份生效。
-     * @returns 卸载函数；非浏览器环境返回 `undefined`。
+     * 归属标记用 `data-plugin`，并先清掉自己留下的旧表：`dsh-client-modules`
+     * 的 `removeOwnedStyles()` 只按 `data-plugin === id` 精确删除，热重载时若不
+     * 主动去重，旧表会永久堆积、旧规则可能压住新规则（主按钮文字被同色覆盖
+     * 就是这种症状）。
+     * @returns 卸载函数；非浏览器环境或 DOM 未就绪时返回 `undefined`。
      */
     function installStyles() {
-      if (typeof document === 'undefined' || document.head === null) return undefined
+      if (typeof document === 'undefined' || document === null) return undefined
+      // head 可能尚未建立（早期加载），退到 documentElement 再兜底一层。
+      const root = document.head ?? document.documentElement
+      if (root === undefined || root === null) return undefined
       const selector = `style[data-plugin="${PLUGIN_ID}"]`
       for (const stale of document.querySelectorAll(selector)) stale.remove()
       const style = document.createElement('style')
       style.setAttribute('data-plugin', PLUGIN_ID)
       style.textContent = CSS
-      document.head.appendChild(style)
+      root.appendChild(style)
       return () => { style.remove() }
     }
-
-    /** factory 期间就插好样式：这是唯一能被 DSH 认领并正确回收的时机。 */
-    const removeStyles = installStyles()
 
     /**
      * 极简插值：把 `{name}` 换成参数值。
@@ -508,10 +511,9 @@ window.__ModuleLoader__.load({
        */
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-pkulaw: dictionaries')
-        // 样式已经在 factory 里插好（见 installStyles）；这里不再重复插，只负责
-        // 在插件卸载时撤掉，避免热重载后旧表堆积、新旧规则顺序失控。
-        ctx.effect(() => (typeof document === 'undefined' ? undefined : removeStyles),
-          'dsh-pkulaw: styles')
+        // 样式在 fiber 生命周期内插入：factory 阶段 DOM 可能还没就绪，那里抛错
+        // 会让整个客户端插件 inactive、表单一格都不渲染。
+        ctx.effect(() => installStyles(), 'dsh-pkulaw: styles')
         ctx.effect(() => mountRemote(ctx), 'dsh-pkulaw: terminal remote')
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
