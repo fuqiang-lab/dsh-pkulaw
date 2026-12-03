@@ -53,10 +53,13 @@ window.__ModuleLoader__.load({
      *
      * 找不到网关时返回 `undefined`，表单照常渲染并说明「无法通信」，而不是让整个
      * 客户端插件卡在待定服务上——那会让 Token 表单一格都不出现。
-     * @param ctx - 客户端插件上下文。
+     * @param ctx - 已经确定 `remote` 就绪的插件上下文。
      * @returns 卸载函数；未能挂载时为 `undefined`。
      */
     function mountRemote(ctx) {
+      // 每次挂载都从「没失败」开始，否则上一个 profile 或上一次挂载留下的失败
+      // 会一直挂在表单状态行上，把真正成功的那次也说成坏的。
+      remoteFailure = null
       const remote = ctx.remote
       if (remote === undefined || typeof remote.$mount !== 'function') {
         remoteFailure = new Error('this build has no Remote gateway ($mount is missing)')
@@ -500,13 +503,22 @@ window.__ModuleLoader__.load({
       // 只声明确实由 DSH 客户端内核提供的服务键。`remote.<namespace>` 不能写在这里：
       // 那是「mount 之后才存在」的命名空间服务，写进 inject 会让 cordis 一直等它，
       // 整个客户端插件停在待定状态，Token 表单一格都不会渲染。
-      inject: ['slots', 'locale', 'remote'],
+      //
+      // 这里**故意不写 `remote`**：`slots` / `locale` 是插件真正必须先有的服务，
+      // `remote` 只被 `mountRemote` 用到，晚几拍无妨。把它写进 inject 会让整个
+      // `apply()` 一起等，一旦 `dsh-api-remotes` 没提供或来得晚，slot 就永远不登记，
+      // 插件详情页里 `plugins.bundle.config` 那段直接 `null` 掉——既不报错也不留提示。
+      // 所以 `remote` 由下面 `ctx.inject(['remote'], …)` 单独等待。
+      inject: ['slots', 'locale'],
 
       /**
        * 注册 Token 表单。
        *
-       * 键是 bundle 的 npm 包名 `dsh-pkulaw`：Plugin Manager 的组合包详情页会
-       * 在描述与行列表之间渲染它。
+       * 顺序是硬约束：**先注册 slot，再去 mount Remote**。
+       * Plugin Manager 的详情页只在 `configLedger.bundles.has(包名)` 时才渲染
+       * `plugins.bundle.config` 这一段，而这个集合来自带 `options.key` 的 slot 条目；
+       * slot 没登记，整块表单就不存在。所以任何可能失败的远程挂载都必须排在后面，
+       * 失败也只体现在表单内的状态行，而不是让表单消失。
        * @param ctx - 客户端插件上下文。
        */
       apply(ctx) {
@@ -514,7 +526,8 @@ window.__ModuleLoader__.load({
         // 样式在 fiber 生命周期内插入：factory 阶段 DOM 可能还没就绪，那里抛错
         // 会让整个客户端插件 inactive、表单一格都不渲染。
         ctx.effect(() => installStyles(), 'dsh-pkulaw: styles')
-        ctx.effect(() => mountRemote(ctx), 'dsh-pkulaw: terminal remote')
+
+        // 1) 先把表单挂进详情页。这一步不依赖 `remote`，因此必须无条件成功。
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
           key: SLOT_KEY,
@@ -522,10 +535,16 @@ window.__ModuleLoader__.load({
           // 命名空间可能比槽位晚就绪（mount 是异步的），所以这里按调用时机取值，
           // 取不到就交 `undefined`，表单会显示「无法通信」而不是崩溃。
           inject: () => ({
-            remote: ctx.remote[REMOTE_NAMESPACE],
+            remote: ctx.remote?.[REMOTE_NAMESPACE],
             remoteFailure,
           }),
         }, TokenForm))
+
+        // 2) 再等 `remote` 就绪并挂载我们的 Remote 贡献。单独 inject 的 fiber 让
+        //    `slots` / `locale` 面的 `apply()` 立刻完成，不会和远程挂载绑在一起失败。
+        ctx.inject(['remote'], (remoteCtx) => {
+          remoteCtx.effect(() => mountRemote(remoteCtx), 'dsh-pkulaw: terminal remote')
+        })
       },
     }
   },

@@ -1,6 +1,6 @@
 {
   "name": "dsh-pkulaw",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "把北大法宝（PKULaw）MCP 法律检索服务接入 DeepSeek Harness：一个 Token 驱动法规、法条、司法案例、检察文书、行政执法、沿革与引注校验等 14 个官方服务。",
   "license": "MIT",
   "type": "module",
@@ -31,8 +31,6 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-api-remotes",
-        "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-plugin-manager"
       ]
     }

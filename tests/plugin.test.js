@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { describe, it } from 'node:test'
 
 import {
@@ -314,5 +315,194 @@ describe('设置页 Token 表单的 Host 方法', () => {
     assert.equal(store.has('PKULAW_MCP_TOKEN'), false)
     assert.equal(status.token.configured, false)
     assert.equal(status.check, null)
+  })
+})
+
+/**
+ * 浏览器半侧的加载契约。
+ *
+ * 这一组断言挡的是一类「完全静默」的故障：Plugin Manager 的详情页只在
+ * `configLedger.bundles.has(包名)` 为真时才渲染 `plugins.bundle.config`，
+ * 而这个集合来自带 `options.key` 的 slot 条目。slot 没登记 → 整块表单被
+ * `null` 掉，既不报错也不在插件列表页留提示。所以「slot 一定能注册」必须是
+ * 硬约束，不能被任何远程依赖拖住。
+ */
+const CLIENT_ENTRY = new URL('../client/index.js', import.meta.url)
+
+/** 在最小 DOM 桩上执行 `client/index.js`，返回它注册给模块加载器的记录。 */
+async function loadClientModule() {
+  const previousWindow = globalThis.window
+  const previousDocument = globalThis.document
+  let captured
+  globalThis.window = { __ModuleLoader__: { load: (registration) => { captured = registration } } }
+  globalThis.document = {
+    head: { appendChild() {} },
+    documentElement: { appendChild() {} },
+    createElement: () => ({ setAttribute() {}, remove() {} }),
+    querySelectorAll: () => [],
+  }
+  try {
+    await import(`${CLIENT_ENTRY.href}?probe=${Math.random()}`)
+  } finally {
+    globalThis.window = previousWindow
+    globalThis.document = previousDocument
+  }
+  assert.ok(captured, 'client/index.js 必须调用 window.__ModuleLoader__.load')
+  return captured
+}
+
+/** 构造 factory 需要的最小 React，以及一个记录性 ctx。 */
+function harness() {
+  const React = {
+    createElement: (...args) => args,
+    useState: (value) => [value, () => {}],
+    useEffect() {},
+    useCallback: (fn) => fn,
+  }
+  const record = { slots: [], waits: [], effects: [] }
+  const makeContext = (remote) => ({
+    effect(fn, label) {
+      record.effects.push(label)
+      const result = fn()
+      return () => { if (typeof result === 'function') result() }
+    },
+    locale: { register() {}, bind: () => (key) => key },
+    slots: {
+      inject(_name, callback) { callback() },
+      register(options) { record.slots.push(options.key); return () => {} },
+    },
+    inject(deps, callback) {
+      record.waits.push(deps)
+      if (remote !== undefined) callback({ ...makeContext(remote), remote }, true)
+      return { dispose() {} }
+    },
+    ...(remote === undefined ? {} : { remote }),
+  })
+  return { React, record, makeContext }
+}
+
+describe('浏览器半侧的加载契约', () => {
+  it('插件对象只 inject 真正必须的服务键，不把 remote 写死', async () => {
+    const { factory, id } = await loadClientModule()
+    assert.equal(id, 'dsh-pkulaw')
+    const plugin = factory(() => ({}))
+
+    assert.deepEqual(plugin.inject, ['slots', 'locale'])
+    assert.ok(!plugin.inject.includes('remote'), 'remote 一旦写进 inject，slot 就会被远程挂载拖住')
+  })
+
+  it('remote 永远不到达时，Token 表单的 slot 依然注册', async () => {
+    const { factory } = await loadClientModule()
+    const { React, record, makeContext } = harness()
+    const plugin = factory((name) => {
+      if (name === 'react') return React
+      throw new Error(`unexpected require: ${name}`)
+    })
+
+    // remote 缺失：ctx.inject 的回调不会被调用，模拟服务始终不到达。
+    plugin.apply(makeContext(undefined))
+
+    assert.deepEqual(record.slots, ['dsh-pkulaw'], '详情页靠这个 key 才会渲染配置区')
+    assert.deepEqual(record.waits, [['remote']], 'remote 必须单独等待，而不是拖住 apply')
+  })
+
+  it('remote 就绪时同样先注册 slot，再去 mount Remote 贡献', async () => {
+    const { factory } = await loadClientModule()
+    const { React, record, makeContext } = harness()
+    const plugin = factory((name) => {
+      if (name === 'react') return React
+      throw new Error(`unexpected require: ${name}`)
+    })
+    const mounted = []
+    const remote = { $mount: (contribution) => { mounted.push(contribution); return Promise.resolve(() => {}) } }
+
+    plugin.apply(makeContext(remote))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    assert.deepEqual(record.slots, ['dsh-pkulaw'])
+    assert.equal(mounted.length, 1)
+    assert.equal(mounted[0].package, 'dsh-pkulaw')
+    assert.deepEqual(
+      mounted[0].descriptors.map((descriptor) => `${descriptor.namespace}/${descriptor.method}`),
+      ['pkulawTerminal/status', 'pkulawTerminal/saveToken', 'pkulawTerminal/clearToken'],
+    )
+    for (const descriptor of mounted[0].descriptors) {
+      assert.equal(descriptor.service, PKULAW_REMOTE_NAMESPACE)
+      assert.equal(descriptor.invocation.kind, 'direct')
+      assert.equal(descriptor.result.mode, 'src-json', 'src-json 是唯一不需要 codec 工厂的合法取值')
+    }
+  })
+
+  it('package.json 的 dsh.client.inject 不声明用不到的包', async () => {
+    const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+    const inject = manifest.dsh.client.inject
+
+    assert.equal(manifest.dsh.client.platform, 'web')
+    assert.ok(Array.isArray(inject))
+    // 这三项都曾写在这里：locale / remote 是服务键不是包名，api-remotes 也不是本插件
+    // 的前置包。留着它们只会让 boot graph 多出解析不到的边。
+    for (const stale of ['@deepseek-ai/dsh-client-locale', '@deepseek-ai/dsh-api-remotes']) {
+      assert.ok(!inject.includes(stale), `${stale} 不是本插件的前置包`)
+    }
+    assert.ok(inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager'), '详情页由它渲染')
+  })
+
+  it('Remote 挂载失败时，表单读到的是真实原因而不是「没有网关」', async () => {
+    const { factory } = await loadClientModule()
+    const { React, record, makeContext } = harness()
+    const plugin = factory((name) => {
+      if (name === 'react') return React
+      throw new Error(`unexpected require: ${name}`)
+    })
+    // `$mount` 同步抛错：这时候 slot 里必须能读到这条错误，否则用户只看到
+    // 一行泛泛的「无法通信」，还是不知道坏在哪。
+    const remote = { $mount() { throw new Error('gateway rejected the contribution') } }
+    let injectProps = null
+    const ctx = makeContext(remote)
+    const register = ctx.slots.register
+    ctx.slots.register = (options) => {
+      const dispose = register(options)
+      // 详情页是在稍后渲染时才调 inject()，所以这里等一拍再读。
+      setTimeout(() => { injectProps = options.inject() }, 0)
+      return dispose
+    }
+
+    plugin.apply(ctx)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    assert.deepEqual(record.slots, ['dsh-pkulaw'])
+    assert.equal(injectProps.remote, undefined, '挂载失败时命名空间不该存在')
+    assert.equal(injectProps.remoteFailure.message, 'gateway rejected the contribution')
+  })
+
+  it('上一次挂载留下的失败不会粘在这一次成功挂载上', async () => {
+    // 同一个模块里 `remoteFailure` 是共享状态：先失败一次，再成功挂载，
+    // 若不清空，表单会一直显示上一条错误——用户会以为新装的还是坏的。
+    const { factory } = await loadClientModule()
+    const { React, makeContext } = harness()
+    const plugin = factory((name) => {
+      if (name === 'react') return React
+      throw new Error(`unexpected require: ${name}`)
+    })
+
+    const readFailure = async (remote) => {
+      let injected = null
+      const ctx = makeContext(remote)
+      const register = ctx.slots.register
+      ctx.slots.register = (options) => {
+        const dispose = register(options)
+        setTimeout(() => { injected = options.inject() }, 0)
+        return dispose
+      }
+      plugin.apply(ctx)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      return injected.remoteFailure
+    }
+
+    const first = await readFailure({ $mount() { throw new Error('first attempt failed') } })
+    assert.equal(first.message, 'first attempt failed')
+
+    const second = await readFailure({ $mount: () => Promise.resolve(() => {}) })
+    assert.equal(second, null, '成功后不该还挂着上一次的错误')
   })
 })
