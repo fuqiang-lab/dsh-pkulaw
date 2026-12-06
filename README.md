@@ -4,6 +4,24 @@
 法宝工具（形如 `mcp__law-keyword__*`、`mcp__case-semantic__*`）检索法规、法条、司法案例、
 检察文书、行政执法文书、法规沿革，并核验引注，回答里附法宝原文链接。
 
+## 安装
+
+已发布到 npm（`dsh-pkulaw`），装进任意 profile：
+
+```bash
+dsh plugin --profile <profile> add dsh-pkulaw
+```
+
+`dsh plugin` 把参数原样转给 profile 目录下的 pnpm，所以也接受版本号、`github:`、`file:`
+这些写法。装完重启 DSH，把包名加进 profile `package.json` 的 `dsh.profile.bundles`
+数组（插件管理页的开关也可），然后在**插件 → dsh-pkulaw** 里填 Token（见下）。
+
+本地开发时同一份代码直接装仓库路径：
+
+```bash
+dsh plugin --profile <profile> add <本仓库路径>
+```
+
 ## 接入方式
 
 插件按官方「通用接入模式」（[接入指南](https://mcp.pkulaw.com/docs?doc=mcp-integration)）
@@ -114,7 +132,8 @@ Token 不写进插件配置。插件只为每个服务器生成
 ## 开发
 
 ```bash
-node --test tests/plugin.test.js   # 需要 @deepseek-ai/schemastery 可解析
+npm install --no-save @deepseek-ai/schemastery   # 运行时由 DSH 提供，测本地自己装
+node --test tests/plugin.test.js                 # 31 项
 ```
 
 浏览器半侧在 `client/index.js`，由 `package.json` 的 `dsh.client` 与
